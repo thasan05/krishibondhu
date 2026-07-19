@@ -79,11 +79,24 @@ def _load_docs():
 
 DOCS = _load_docs()
 _TOKEN_RE = re.compile(r"[ঀ-৿a-zA-Z]{2,}")
+# Common Bangla inflection suffixes, longest first, so "টমেটোর" also matches "টমেটো".
+_BN_SUFFIXES = ["গুলোর", "গুলো", "য়ের", "ের", "তে", "কে", "টির", "টি", "টা", "রা", "র", "ে"]
+
+
+def _stems(token: str):
+    out = {token}
+    for suf in _BN_SUFFIXES:
+        if token.endswith(suf) and len(token) - len(suf) >= 2:
+            out.add(token[: -len(suf)])
+            break
+    return out
 
 
 def retrieve(query: str, k: int = 2, max_chars: int = 2000):
     """Lexical retrieval: score docs by query-token frequency, favoring title hits."""
-    tokens = set(t.lower() for t in _TOKEN_RE.findall(query))
+    tokens = set()
+    for t in _TOKEN_RE.findall(query):
+        tokens |= _stems(t.lower())
     if not tokens:
         return []
     scored = []
