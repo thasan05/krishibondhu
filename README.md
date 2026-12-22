@@ -60,6 +60,7 @@ app.py               FastAPI backend + Gemma client + retrieval
 static/index.html    single-file frontend (no build step)
 knowledge/*.md       curated Bangla agronomy docs (BRRI/DAE-style guidance)
 docs/                Kaggle writeup + demo video script
+evaluation/          compares models on labelled crop photos (separate from the app)
 requirements.txt     fastapi, uvicorn, httpx, python-multipart
 ```
 
