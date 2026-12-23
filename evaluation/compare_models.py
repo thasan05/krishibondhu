@@ -38,7 +38,7 @@ MAX_PHOTO_BYTES = 7 * 1024 * 1024  # Claude accepts 10 MB after base64 encoding
 CLAUDE_MODEL = "claude-opus-5-6"
 CLAUDE_EFFORT = "medium"
 CLAUDE_MAX_TOKENS = 8000  # includes thinking
-GEMMA_MAX_TOKENS = 2500  # the app uses 1200, which can cut off the last line in Bangla
+GEMMA_MAX_TOKENS = 2500  # the same as the app
 
 COLUMNS = [
     "photo", "provider", "model", "expected_crop", "expected_disease", "crop", "disease",
