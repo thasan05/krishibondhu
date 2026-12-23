@@ -130,7 +130,7 @@ async def _generate(contents: list, max_tokens: int = 1200) -> str:
         for model in candidates:
             resp = await client.post(
                 f"{BASE_URL}/{model}:generateContent",
-                params={"key": API_KEY},
+                headers={"x-goog-api-key": API_KEY},
                 json={
                     "contents": contents,
                     "generationConfig": {"temperature": 0.4, "maxOutputTokens": max_tokens},
