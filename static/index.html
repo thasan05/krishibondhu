@@ -2,7 +2,7 @@
 <html lang="bn">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>কৃষিবন্ধু — Gemma-চালিত কৃষি সহায়ক</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -72,7 +72,7 @@
     background:var(--green-100); cursor:pointer;
   }
   #inp {
-    flex:1; border:1.5px solid #cfdcd2; border-radius:23px; padding:0 16px;
+    flex:1; min-width:0; border:1.5px solid #cfdcd2; border-radius:23px; padding:0 16px;
     font-size:15px; font-family:inherit; outline:none; height:46px;
   }
   #inp:focus { border-color:var(--green-600); }
@@ -100,7 +100,7 @@
   <div class="pill" id="modePill">…</div>
 </header>
 
-<div id="chat"></div>
+<div id="chat" role="log" aria-live="polite"></div>
 
 <div id="chips">
   <button class="chip">ধানের পাতায় বাদামি দাগ, কী করব?</button>
@@ -119,7 +119,7 @@
 <div id="bar">
   <input type="file" id="file" accept="image/*" capture="environment" hidden>
   <button id="camBtn" title="ফসলের ছবি তুলুন">📷</button>
-  <input id="inp" placeholder="আপনার ফসলের সমস্যা লিখুন…" autocomplete="off">
+  <input id="inp" aria-label="আপনার ফসলের সমস্যা লিখুন" placeholder="আপনার ফসলের সমস্যা লিখুন…" autocomplete="off">
   <button id="sendBtn" title="পাঠান">➤</button>
 </div>
 
@@ -221,6 +221,7 @@ async function send(){
       addMsg('bot','⚠️ ' + mdLite(data.error));
     } else {
       addMsg('bot', mdLite(data.reply), data.sources);
+      if (data.model) modePill.textContent = '🟢 লাইভ · ' + data.model;
       history.push({role:'user', text:text || '(ছবি পাঠানো হয়েছে)'});
       history.push({role:'model', text:data.reply});
       if (history.length > 16) history = history.slice(-16);

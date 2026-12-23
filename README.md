@@ -2,7 +2,7 @@
 
 **A Bangla AI agronomist for Bangladeshi farmers, powered by Gemma 4.**
 
-Farmers photograph a sick crop or ask a question in plain Bangla; KrishiBondhu diagnoses the disease and gives step-by-step, dosage-level treatment advice — organic remedies first, chemicals with safety warnings second — grounded on a curated Bangla agricultural knowledge base.
+Farmers photograph a sick crop or ask a question in plain Bangla; KrishiBondhu diagnoses the disease and gives step-by-step, dosage-level treatment advice — organic remedies first, chemicals with safety warnings second. Chat answers are grounded on a small Bangla agricultural knowledge base; photo diagnosis is not, so its doses come from the model.
 
 Built for the **Build with Gemma: ML, AI, Deep Learning & NLP Community Hackathon** (Kaggle).
 
@@ -10,7 +10,7 @@ Built for the **Build with Gemma: ML, AI, Deep Learning & NLP Community Hackatho
 
 - ~40% of Bangladesh's workforce farms, but there is roughly **one government agricultural extension officer per ~1,000+ farm families**.
 - Crop-disease outbreaks (rice blast, potato late blight) can wipe out a season in days; correct treatment in the first 48 hours is decisive.
-- Existing chatbots answer in English or bookish Bangla and hallucinate pesticide dosages. KrishiBondhu answers in **plain farmer's Bangla**, grounds dosages in a vetted knowledge base, and refuses to guess — it refers uncertain cases to the local Upazila agriculture office.
+- Existing chatbots answer in English or bookish Bangla and hallucinate pesticide dosages. KrishiBondhu answers in **plain farmer's Bangla**, gives the model a small written knowledge base for chat questions, and tells it to refer uncertain cases to the local Upazila agriculture office. No agronomist has certified the knowledge base yet.
 
 ## Features
 
@@ -25,8 +25,8 @@ Built for the **Build with Gemma: ML, AI, Deep Learning & NLP Community Hackatho
 ## Gemma 4 integration
 
 - Gemma 4 is the **only LLM** in the system (hackathon rule #2). Retrieval is plain lexical scoring — non-generative, allowed as a supporting technique.
-- Called via the Google Generative Language API (`gemma-4-27b-it`, falls back to `gemma-4-12b-it` / `gemma-3-27b-it` if unavailable on your key).
-- System persona + retrieved context are folded into the first user turn (Gemma endpoints don't take `systemInstruction`).
+- Called via the Google Generative Language API (`gemma-4-31b-it`, falls back to `gemma-4-26b-a4b-it` if unavailable on your key).
+- System persona + retrieved context are folded into the first user turn.
 - Vision: photos sent as `inline_data` parts for multimodal diagnosis.
 
 ## Architecture
@@ -60,6 +60,8 @@ app.py               FastAPI backend + Gemma client + retrieval
 static/index.html    single-file frontend (no build step)
 knowledge/*.md       curated Bangla agronomy docs (BRRI/DAE-style guidance)
 docs/                Kaggle writeup + demo video script
+evaluation/          compares models on labelled crop photos (separate from the app)
+test_app.py          tests with a stand-in for Gemma: python -m unittest test_app
 requirements.txt     fastapi, uvicorn, httpx, python-multipart
 ```
 

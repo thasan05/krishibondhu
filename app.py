@@ -13,6 +13,7 @@ import base64
 import logging
 import os
 import re
+import unicodedata
 from pathlib import Path
 from typing import Optional
 
@@ -34,7 +35,7 @@ BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 MODEL_CANDIDATES = (
     [os.environ["GEMMA_MODEL"]]
     if os.environ.get("GEMMA_MODEL")
-    else ["gemma-4-27b-it", "gemma-4-12b-it", "gemma-3-27b-it"]
+    else ["gemma-4-31b-it", "gemma-4-26b-a4b-it"]
 )
 _resolved_model: Optional[str] = None
 
@@ -78,6 +79,13 @@ def _load_docs():
 
 
 DOCS = _load_docs()
+
+
+def _normalize(text: str) -> str:
+    """One encoding for ড় ঢ় য়, which keyboards type in two different ways."""
+    return unicodedata.normalize("NFC", text).lower()
+
+
 _TOKEN_RE = re.compile(r"[ঀ-৿a-zA-Z]{2,}")
 # Common Bangla inflection suffixes, longest first, so "টমেটোর" also matches "টমেটো".
 _BN_SUFFIXES = ["গুলোর", "গুলো", "য়ের", "ের", "তে", "কে", "টির", "টি", "টা", "রা", "র", "ে"]
@@ -92,24 +100,36 @@ def _stems(token: str):
     return out
 
 
+def _tokens(text: str) -> set:
+    found = set()
+    for t in _TOKEN_RE.findall(_normalize(text)):
+        found |= _stems(t)
+    return found
+
+
 def retrieve(query: str, k: int = 2, max_chars: int = 2000):
-    """Lexical retrieval: score docs by query-token frequency, favoring title hits."""
-    tokens = set()
-    for t in _TOKEN_RE.findall(query):
-        tokens |= _stems(t.lower())
+    """Lexical retrieval: score docs by query-token frequency, favoring title hits.
+
+    When the question names a crop we have, only the docs named in it are used, so that a
+    potato question does not bring in the mango doc.
+    """
+    tokens = _tokens(query)
     if not tokens:
         return []
     scored = []
     for d in DOCS:
-        body = d["text"].lower()
-        title = d["title"].lower()
-        score = sum(body.count(t) for t in tokens) + sum(10 for t in tokens if t in title)
+        body = _normalize(d["text"])
+        title = _normalize(d["title"])
+        title_hits = sum(1 for t in tokens if t in title)
+        score = sum(body.count(t) for t in tokens) + 10 * title_hits
         if score > 0:
-            scored.append((score, d))
+            scored.append((score, title_hits, d))
+    if any(hits for _, hits, _ in scored):
+        scored = [s for s in scored if s[1]]
     scored.sort(key=lambda x: -x[0])
     return [
         {"title": d["title"], "file": d["file"], "text": d["text"][:max_chars]}
-        for _, d in scored[:k]
+        for _, _, d in scored[:k]
     ]
 
 
@@ -119,7 +139,27 @@ class GemmaError(Exception):
     pass
 
 
-async def _generate(contents: list, max_tokens: int = 1200) -> str:
+CUT_OFF_NOTE = (
+    "\n\n⚠️ উত্তরটি মাঝপথে থেমে গেছে, তাই মাত্রা বা সাবধানতা বাদ পড়ে থাকতে পারে। "
+    "ব্যবহারের আগে উপজেলা কৃষি অফিসে জেনে নিন।"
+)
+FAILED = "এই মুহূর্তে উত্তর আনা যাচ্ছে না। একটু পরে আবার চেষ্টা করুন।"
+
+
+def _answer_text(data: dict) -> str:
+    """The reply without the model's thinking, which Gemma 4 sends as separate parts first."""
+    try:
+        candidate = data["candidates"][0]
+        parts = candidate["content"]["parts"]
+    except (KeyError, IndexError):
+        raise GemmaError(f"unexpected response: {str(data)[:300]}")
+    text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+    if not text:
+        raise GemmaError(f"no answer text, finishReason {candidate.get('finishReason')}")
+    return text + CUT_OFF_NOTE if candidate.get("finishReason") == "MAX_TOKENS" else text
+
+
+async def _generate(contents: list, max_tokens: int = 2500) -> str:
     """Call Gemma via the Generative Language API, resolving model on first use."""
     global _resolved_model
     if not API_KEY:
@@ -128,32 +168,35 @@ async def _generate(contents: list, max_tokens: int = 1200) -> str:
     last_err = "unknown"
     async with httpx.AsyncClient(timeout=90) as client:
         for model in candidates:
-            resp = await client.post(
-                f"{BASE_URL}/{model}:generateContent",
-                params={"key": API_KEY},
-                json={
-                    "contents": contents,
-                    "generationConfig": {"temperature": 0.4, "maxOutputTokens": max_tokens},
-                },
-            )
+            try:
+                resp = await client.post(
+                    f"{BASE_URL}/{model}:generateContent",
+                    headers={"x-goog-api-key": API_KEY},
+                    json={
+                        "contents": contents,
+                        "generationConfig": {
+                            "temperature": 0.4,
+                            "maxOutputTokens": max_tokens,
+                            # Thinking is slow and uses up the same token limit as the answer
+                            "thinkingConfig": {"thinkingLevel": "minimal"},
+                        },
+                    },
+                )
+            except httpx.HTTPError as e:
+                raise GemmaError(f"{type(e).__name__}: {e}") from e
             if resp.status_code == 404:
                 last_err = f"model {model} not found"
                 continue
             if resp.status_code != 200:
                 raise GemmaError(f"API {resp.status_code}: {resp.text[:300]}")
-            data = resp.json()
-            try:
-                text = data["candidates"][0]["content"]["parts"][0]["text"]
-            except (KeyError, IndexError):
-                raise GemmaError(f"unexpected response: {str(data)[:300]}")
+            text = _answer_text(resp.json())
             _resolved_model = model
-            return text.strip()
+            return text
     raise GemmaError(last_err)
 
 
 def _build_chat_contents(message: str, history: list, context_docs: list) -> list:
-    # Gemma models on this API don't support systemInstruction — fold the system
-    # prompt and retrieved context into the first user turn instead.
+    # The system prompt and the retrieved context go into the first user turn.
     context = ""
     if context_docs:
         joined = "\n\n---\n\n".join(f"[{d['title']}]\n{d['text']}" for d in context_docs)
@@ -176,17 +219,21 @@ def _build_chat_contents(message: str, history: list, context_docs: list) -> lis
 
 DEMO_NOTE = "⚠️ ডেমো মোড: Gemma API কী দেওয়া নেই, তাই এটি আগে থেকে লেখা নমুনা উত্তর। আসল উত্তর পেতে GEMMA_API_KEY সেট করুন।\n\n"
 
+# (crop words, topic words, answer): a sample is shown only when both match.
 DEMO_ANSWERS = [
     (
-        {"ধান", "ব্লাস্ট", "rice", "blast", "পাতা"},
+        {"ধান", "rice"},
+        {"ব্লাস্ট", "blast", "দাগ"},
         "**সমস্যা:** ধানের ব্লাস্ট রোগ (Rice Blast) হতে পারে।\n\n**লক্ষণ:** পাতায় চোখের মতো বাদামি দাগ, মাঝখানে ছাই রঙ।\n\n**করণীয়:**\n1. জমিতে পানি ধরে রাখুন, ইউরিয়া সার আপাতত বন্ধ করুন।\n2. ট্রাইসাইক্লাজল গ্রুপের ছত্রাকনাশক (যেমন ট্রুপার ৭৫ ডব্লিউপি) — ৮ গ্রাম/১০ লিটার পানি, ৭ দিন পরপর ২ বার স্প্রে।\n3. স্প্রের সময় মাস্ক ও গ্লাভস পরুন।\n\n**প্রতিরোধ:** প্রতিরোধী জাত (ব্রি ধান২৮ এর বদলে ব্রি ধান৮৯) ব্যবহার করুন।",
     ),
     (
-        {"আলু", "potato", "মড়ক", "blight"},
+        {"আলু", "potato"},
+        {"মড়ক", "ধসা", "ব্লাইট", "blight"},
         "**সমস্যা:** আলুর নাবি ধসা / লেট ব্লাইট (Late Blight) মনে হচ্ছে।\n\n**করণীয়:**\n1. আক্রান্ত গাছ তুলে পুড়িয়ে ফেলুন।\n2. ম্যানকোজেব ৮০ ডব্লিউপি — ২০ গ্রাম/১০ লিটার পানি, ৭ দিন পরপর স্প্রে।\n3. কুয়াশাচ্ছন্ন আবহাওয়ায় আগেভাগে প্রতিরোধমূলক স্প্রে দিন।\n\n**প্রতিরোধ:** সুস্থ বীজ আলু ব্যবহার করুন, জমিতে পানি জমতে দেবেন না।",
     ),
     (
-        {"সার", "fertilizer", "ইউরিয়া", "মাত্রা"},
+        {"ধান", "rice"},
+        {"সার", "fertilizer", "ইউরিয়া"},
         "**ধানের জন্য সারের সাধারণ মাত্রা (প্রতি বিঘা/৩৩ শতক):**\n\n1. ইউরিয়া: ২৫–৩০ কেজি (৩ কিস্তিতে)\n2. টিএসপি: ১৩–১৫ কেজি (জমি তৈরির সময়)\n3. এমওপি: ১০–১২ কেজি\n4. জিপসাম: ৯–১০ কেজি\n\n⚠️ মাটি পরীক্ষা করে দিলে সবচেয়ে ভালো। উপজেলা কৃষি অফিসে বিনামূল্যে পরামর্শ পাবেন।",
     ),
 ]
@@ -201,13 +248,11 @@ DEMO_DIAGNOSIS = (
 
 
 def demo_answer(message: str) -> str:
-    tokens = set(t.lower() for t in _TOKEN_RE.findall(message))
-    best, best_hits = None, 0
-    for keys, ans in DEMO_ANSWERS:
-        hits = len(tokens & set(k.lower() for k in keys))
-        if hits > best_hits:
-            best, best_hits = ans, hits
-    return DEMO_NOTE + (best or DEMO_DEFAULT)
+    tokens = _tokens(message)
+    for crop, topic, answer in DEMO_ANSWERS:
+        if tokens & crop and tokens & topic:
+            return DEMO_NOTE + answer
+    return DEMO_NOTE + DEMO_DEFAULT
 
 
 # ---------------------------------------------------------------- API
@@ -249,7 +294,7 @@ async def chat(req: ChatRequest):
         return {"reply": reply, "sources": sources, "mode": "live", "model": _resolved_model}
     except GemmaError as e:
         log.error("Gemma error: %s", e)
-        return JSONResponse({"error": f"Gemma API ব্যর্থ হয়েছে: {e}"}, status_code=502)
+        return JSONResponse({"error": FAILED}, status_code=502)
 
 
 @app.post("/api/diagnose")
@@ -277,7 +322,7 @@ async def diagnose(image: UploadFile = File(...), note: str = Form("")):
         return {"reply": reply, "mode": "live", "model": _resolved_model}
     except GemmaError as e:
         log.error("Gemma error: %s", e)
-        return JSONResponse({"error": f"Gemma API ব্যর্থ হয়েছে: {e}"}, status_code=502)
+        return JSONResponse({"error": FAILED}, status_code=502)
 
 
 @app.get("/")
